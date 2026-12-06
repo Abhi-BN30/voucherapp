@@ -6,7 +6,7 @@ import {
 import { sql } from "@/lib/db";
 import { getSession } from "@/lib/session";
 import { readBills } from "@/lib/voucher-bills";
-import { getVoucherFilters } from "@/lib/voucher-filters";
+import { getRegisterFilters, getVoucherFilters } from "@/lib/voucher-filters";
 
 const MAX_ATTACHMENT_SIZE =
   3 * 1024 * 1024;
@@ -127,6 +127,12 @@ export async function GET(
         ?.trim() || "";
 
     const { types, modes } = getVoucherFilters(searchParams);
+    let filters;
+    try {
+      filters = getRegisterFilters(searchParams);
+    } catch (error) {
+      return NextResponse.json({ message: (error as Error).message }, { status: 400 });
+    }
 
     const archived =
       searchParams.get(
@@ -220,6 +226,13 @@ export async function GET(
             cardinality(${modes}::text[]) = 0
             OR v.mode_of_payment::text = ANY(${modes}::text[])
           )
+          AND (${filters.payee}::text IS NULL OR v.payee ILIKE ${filters.payee})
+          AND (${filters.minAmount}::numeric IS NULL OR v.amount >= ${filters.minAmount}::numeric)
+          AND (${filters.maxAmount}::numeric IS NULL OR v.amount <= ${filters.maxAmount}::numeric)
+          AND (${filters.proof} = '' OR (v.attachment_data IS NOT NULL) = (${filters.proof} = 'present'))
+          AND (${filters.bills} = '' OR EXISTS (
+            SELECT 1 FROM voucher_bills b WHERE b.voucher_id = v.voucher_id
+          ) = (${filters.bills} = 'present'))
 
         ORDER BY
           v.voucher_date DESC,
@@ -540,7 +553,13 @@ export async function POST(
           FROM saved_voucher
           CROSS JOIN jsonb_array_elements(${bills}::jsonb) WITH ORDINALITY AS bill(item, position)
           ORDER BY bill.position
-          RETURNING bill_id
+          RETURNING bill_id, file_name
+        ), audit AS (
+          INSERT INTO voucher_audit (voucher_id, actor_id, action, after_data, details)
+          SELECT saved_voucher.voucher_id, ${session.userId}, 'created', jsonb_build_object('payee', saved_voucher.payee, 'amount', saved_voucher.amount, 'amount_in_words', saved_voucher.amount_in_words, 'type_of_payee', saved_voucher.type_of_payee, 'custom_payee_type', saved_voucher.custom_payee_type, 'mode_of_payment', saved_voucher.mode_of_payment, 'towards', saved_voucher.towards, 'payee_pan', saved_voucher.payee_pan, 'tds', saved_voucher.tds, 'voucher_date', saved_voucher.voucher_date, 'attachment_file_name', saved_voucher.attachment_file_name, 'attachment_mime_type', saved_voucher.attachment_mime_type),
+            jsonb_build_object('bills_added', COALESCE((SELECT jsonb_agg(file_name) FROM saved_bills), '[]'::jsonb),
+              'proof_action', CASE WHEN saved_voucher.attachment_data IS NOT NULL THEN 'added' ELSE NULL END)
+          FROM saved_voucher RETURNING audit_id
         )
         SELECT * FROM saved_voucher
       `;

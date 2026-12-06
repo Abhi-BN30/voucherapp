@@ -1,14 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import MultiSelect from "@/components/MultiSelect";
 import PdfPreviewModal from "@/components/PdfPreviewModal";
+import VoucherHistoryModal from "@/components/VoucherHistoryModal";
 import {
   PAYEE_TYPES,
   PAYMENT_MODES,
 } from "@/lib/voucher-options";
 import { compareVouchers, formatVoucherNumber, VoucherSortField } from "@/lib/voucher-utils";
+import { getPresetRange } from "@/lib/voucher-filters";
 
 type User = {
   userId: number;
@@ -28,6 +31,25 @@ type Voucher = {
   created_by_name: string;
   deleted_at: string | null;
 };
+
+type RegisterFilters = {
+  search: string; from: string; to: string; type: string[]; mode: string[];
+  payee: string; minAmount: string; maxAmount: string; bills: string; proof: string;
+};
+const emptyFilters: RegisterFilters = {
+  search: "", from: "", to: "", type: [], mode: [], payee: "",
+  minAmount: "", maxAmount: "", bills: "", proof: "",
+};
+function filterParams(filters: RegisterFilters, archived: boolean) {
+  const params = new URLSearchParams();
+  for (const key of ["search", "from", "to", "payee", "minAmount", "maxAmount", "bills", "proof"] as const) {
+    if (filters[key].trim()) params.set(key, filters[key].trim());
+  }
+  filters.type.forEach((value) => params.append("type", value));
+  filters.mode.forEach((value) => params.append("mode", value));
+  if (archived) params.set("archived", "1");
+  return params;
+}
 
 function date(v: string) {
   return String(v)
@@ -50,13 +72,50 @@ export default function VouchersPageClient({
   const [to, setTo] = useState("");
   const [type, setType] = useState<string[]>([]);
   const [mode, setMode] = useState<string[]>([]);
+  const [payee, setPayee] = useState("");
+  const [minAmount, setMinAmount] = useState("");
+  const [maxAmount, setMaxAmount] = useState("");
+  const [bills, setBills] = useState("");
+  const [proof, setProof] = useState("");
+  const [applied, setApplied] = useState<RegisterFilters>(emptyFilters);
   const [archived, setArchived] = useState(false);
   const [selected, setSelected] = useState<number[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<number | null>(null);
+  const [historyVoucherId, setHistoryVoucherId] = useState<number | null>(null);
 
   const [actionOpen, setActionOpen] = useState<number | null>(null);
+  const [menuPosition, setMenuPosition] = useState({ top: 0, left: 0 });
+  const menuRef = useRef<HTMLDivElement>(null);
+  const loadId = useRef(0);
+
+  useEffect(() => {
+    if (actionOpen === null) return;
+    const closeOnScroll = (event: Event) => {
+      if (!(event.target instanceof Node && menuRef.current?.contains(event.target))) setActionOpen(null);
+    };
+    const close = () => setActionOpen(null);
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") close(); };
+    window.addEventListener("scroll", closeOnScroll, true);
+    window.addEventListener("resize", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("scroll", closeOnScroll, true);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [actionOpen]);
+
+  function toggleAction(event: React.MouseEvent<HTMLButtonElement>, id: number) {
+    if (actionOpen === id) { setActionOpen(null); return; }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const height = 230;
+    const top = rect.bottom + height + 8 <= window.innerHeight ? rect.bottom + 8 : rect.top - height - 8;
+    const headerBottom = document.querySelector(".lux-header")?.getBoundingClientRect().bottom || 0;
+    setMenuPosition({ top: Math.max(headerBottom + 8, top), left: Math.max(8, Math.min(rect.right - 150, window.innerWidth - 158)) });
+    setActionOpen(id);
+  }
 
   const [sort, setSort] = useState<{
     k: VoucherSortField;
@@ -66,50 +125,57 @@ export default function VouchersPageClient({
     dir: -1,
   });
 
-  async function load(clearFilters = false) {
+  const currentFilters: RegisterFilters = { search, from, to, type, mode, payee, minAmount, maxAmount, bills, proof };
+
+  function setFilterInputs(filters: RegisterFilters) {
+    setSearch(filters.search); setFrom(filters.from); setTo(filters.to);
+    setType(filters.type); setMode(filters.mode); setPayee(filters.payee);
+    setMinAmount(filters.minAmount); setMaxAmount(filters.maxAmount);
+    setBills(filters.bills); setProof(filters.proof);
+  }
+
+  async function load(filters: RegisterFilters = currentFilters) {
+    const requestId = ++loadId.current;
     setLoading(true);
     setError("");
     setActionOpen(null);
-
-    const p = new URLSearchParams();
-
-    if (!clearFilters && search.trim()) {
-      p.set("search", search.trim());
+    try {
+      const x = await fetch(`/api/vouchers?${filterParams(filters, archived)}`);
+      const d = await x.json();
+      if (requestId !== loadId.current) return;
+      if (!x.ok) {
+        setError(d.message || d.error || "Unable to load vouchers");
+      } else {
+        setRows(d.vouchers || []);
+        setApplied(filters);
+        setSelected([]);
+      }
+    } catch {
+      if (requestId === loadId.current) setError("Unable to load vouchers.");
+    } finally {
+      if (requestId === loadId.current) setLoading(false);
     }
-
-    if (!clearFilters && from) {
-      p.set("from", from);
-    }
-
-    if (!clearFilters && to) {
-      p.set("to", to);
-    }
-
-    if (!clearFilters) {
-      type.forEach((value) => p.append("type", value));
-      mode.forEach((value) => p.append("mode", value));
-    }
-
-    if (archived) {
-      p.set("archived", "1");
-    }
-
-    const x = await fetch(`/api/vouchers?${p}`);
-    const d = await x.json();
-
-    if (!x.ok) {
-      setError(
-        d.message ||
-          d.error ||
-          "Unable to load vouchers"
-      );
-    } else {
-      setRows(d.vouchers || []);
-      setSelected([]);
-    }
-
-    setLoading(false);
   }
+
+  function removeFilter(key: keyof RegisterFilters, value?: string) {
+    const next = { ...applied, [key]: value && (key === "type" || key === "mode")
+      ? applied[key].filter((item) => item !== value) : "" };
+    setFilterInputs(next);
+    load(next);
+  }
+
+  const filterChips: { key: keyof RegisterFilters; label: string; value?: string }[] = [
+    ...(["search", "from", "to", "payee", "minAmount", "maxAmount"] as const)
+      .filter((key) => applied[key])
+      .map((key) => ({ key, label: `${{
+        search: "Search", from: "From", to: "To", payee: "Payee",
+        minAmount: "Min amount", maxAmount: "Max amount",
+      }[key]}: ${applied[key]}` })),
+    ...applied.type.map((value) => ({ key: "type" as const, label: `Type: ${value}`, value })),
+    ...applied.mode.map((value) => ({ key: "mode" as const, label: `Mode: ${value}`, value })),
+    ...(applied.bills ? [{ key: "bills" as const, label: `Bills: ${applied.bills === "present" ? "Attached" : "Missing"}` }] : []),
+    ...(applied.proof ? [{ key: "proof" as const, label: `Payment proof: ${applied.proof === "present" ? "Attached" : "Missing"}` }] : []),
+  ];
 
   useEffect(() => {
     load();
@@ -202,24 +268,8 @@ export default function VouchersPageClient({
   async function exportFile(
     format: "csv" | "xls"
   ) {
-    const p = new URLSearchParams({
-      format,
-    });
-
-    if (search) {
-      p.set("search", search);
-    }
-
-    if (from) {
-      p.set("from", from);
-    }
-
-    if (to) {
-      p.set("to", to);
-    }
-
-    type.forEach((value) => p.append("type", value));
-    mode.forEach((value) => p.append("mode", value));
+    const p = filterParams(applied, archived);
+    p.set("format", format);
 
     const x = await fetch(
       `/api/vouchers/export?${p}`
@@ -403,6 +453,52 @@ export default function VouchersPageClient({
             </div>
           </div>
 
+          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Payee
+              <input className="lux-input mt-2 normal-case tracking-normal" value={payee}
+                onChange={(e) => setPayee(e.target.value)} placeholder="Payee name" />
+            </label>
+            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Minimum amount
+              <input className="lux-input mt-2 normal-case tracking-normal" type="number" min="0" step="0.01"
+                value={minAmount} onChange={(e) => setMinAmount(e.target.value)} placeholder="Any amount" />
+            </label>
+            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Maximum amount
+              <input className="lux-input mt-2 normal-case tracking-normal" type="number" min="0" step="0.01"
+                value={maxAmount} onChange={(e) => setMaxAmount(e.target.value)} placeholder="Any amount" />
+            </label>
+            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Bills
+              <select className="lux-input mt-2 normal-case tracking-normal" value={bills} onChange={(e) => setBills(e.target.value)}>
+                <option value="">All vouchers</option>
+                <option value="present">Bills attached</option>
+                <option value="missing">No bills attached</option>
+              </select>
+            </label>
+            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Payment proof
+              <select className="lux-input mt-2 normal-case tracking-normal" value={proof} onChange={(e) => setProof(e.target.value)}>
+                <option value="">All vouchers</option>
+                <option value="present">Proof attached</option>
+                <option value="missing">No proof attached</option>
+              </select>
+            </label>
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
+            <span className="text-slate-500">Quick dates:</span>
+            {([["thisMonth", "This month"], ["lastMonth", "Last month"], ["financialYear", "Financial year"]] as const).map(([preset, label]) => (
+              <button key={preset} type="button" className="lux-secondary !px-3 !py-1.5"
+                onClick={() => {
+                  const range = getPresetRange(preset);
+                  setFrom(range.from); setTo(range.to);
+                  load({ ...currentFilters, ...range });
+                }}>{label}</button>
+            ))}
+          </div>
+
           <div className="mt-4 flex flex-wrap gap-3">
             <MultiSelect
               className="w-full max-w-xs"
@@ -423,19 +519,26 @@ export default function VouchersPageClient({
             <button
               className="lux-secondary"
               onClick={() => {
-                setSearch("");
-                setFrom("");
-                setTo("");
-                setType([]);
-                setMode([]);
-                load(true);
+                setFilterInputs(emptyFilters);
+                load(emptyFilters);
               }}
             >
               Clear
             </button>
 
-            
           </div>
+          {filterChips.length > 0 && (
+            <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
+              <span className="text-slate-500">Applied filters:</span>
+              {filterChips.map((chip) => (
+                <button key={`${chip.key}-${chip.value || ""}`} type="button"
+                  aria-label={`Remove ${chip.label} filter`} onClick={() => removeFilter(chip.key, chip.value)}
+                  className="rounded-full bg-[#f4ead7] px-3 py-1 text-[#64502d] hover:bg-[#ead9ba]">
+                  {chip.label} <span aria-hidden="true">×</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Register controls */}
@@ -641,6 +744,7 @@ export default function VouchersPageClient({
                       <td className="px-4 py-4">
                         <div className="relative flex justify-end">
                           {archived ? (
+                            <div className="flex items-center gap-3">
                             <button
                               className="lux-link"
                               onClick={() =>
@@ -651,6 +755,13 @@ export default function VouchersPageClient({
                             >
                               Restore
                             </button>
+                            <button type="button" className="lux-link" onClick={() => setHistoryVoucherId(v.voucher_id)}>
+                              History
+                            </button>
+                            <button type="button" className="lux-link" onClick={() => r.push(`/vouchers/create?copy=${v.voucher_id}`)}>
+                              Copy
+                            </button>
+                            </div>
                           ) : (
                             <>
                               <button
@@ -664,74 +775,11 @@ export default function VouchersPageClient({
                                   v.voucher_id
                                 }
                                 className="action-menu-trigger"
-                                onClick={() =>
-                                  setActionOpen(
-                                    actionOpen ===
-                                      v.voucher_id
-                                      ? null
-                                      : v.voucher_id
-                                  )
-                                }
+                                onClick={(event) => toggleAction(event, v.voucher_id)}
                               >
                                 ⋯
                               </button>
 
-                              {actionOpen ===
-                                v.voucher_id && (
-                                <>
-                                  <button
-                                    className="fixed inset-0 z-10 cursor-default"
-                                    aria-label="Close action menu"
-                                    onClick={() =>
-                                      setActionOpen(
-                                        null
-                                      )
-                                    }
-                                  />
-
-                                  <div className="action-menu">
-                                    <button
-                                      onClick={() => {
-                                        setPreview(
-                                          v.voucher_id
-                                        );
-                                        setActionOpen(
-                                          null
-                                        );
-                                      }}
-                                    >
-                                      PDF Preview
-                                    </button>
-
-                                    <button
-                                      onClick={() => {
-                                        r.push(
-                                          `/vouchers/${v.voucher_id}/edit`
-                                        );
-                                        setActionOpen(
-                                          null
-                                        );
-                                      }}
-                                    >
-                                      Edit
-                                    </button>
-
-                                    <button
-                                      className="danger"
-                                      onClick={() => {
-                                        setActionOpen(
-                                          null
-                                        );
-                                        archive(
-                                          v.voucher_id
-                                        );
-                                      }}
-                                    >
-                                      Archive
-                                    </button>
-                                  </div>
-                                </>
-                              )}
                             </>
                           )}
                         </div>
@@ -745,12 +793,28 @@ export default function VouchersPageClient({
         </div>
       </div>
 
+      {actionOpen !== null && createPortal(
+        <>
+          <button type="button" className="fixed inset-0 z-10 cursor-default" aria-label="Close action menu" onClick={() => setActionOpen(null)} />
+          <div ref={menuRef} className="action-menu" style={{ position: "fixed", top: menuPosition.top, left: menuPosition.left, right: "auto", maxHeight: `calc(100vh - ${menuPosition.top + 8}px)`, overflowY: "auto" }}>
+            <button onClick={() => { setPreview(actionOpen); setActionOpen(null); }}>PDF Preview</button>
+            <button onClick={() => { r.push(`/vouchers/${actionOpen}/edit`); setActionOpen(null); }}>Edit</button>
+            <button onClick={() => { r.push(`/vouchers/create?copy=${actionOpen}`); setActionOpen(null); }}>Copy voucher</button>
+            <button onClick={() => { setHistoryVoucherId(actionOpen); setActionOpen(null); }}>History</button>
+            <button className="danger" onClick={() => { const id = actionOpen; setActionOpen(null); archive(id); }}>Archive</button>
+          </div>
+        </>, document.body
+      )}
+
       <PdfPreviewModal
         voucherId={preview}
         onClose={() =>
           setPreview(null)
         }
       />
+      {historyVoucherId !== null && (
+        <VoucherHistoryModal voucherId={historyVoucherId} onClose={() => setHistoryVoucherId(null)} />
+      )}
     </main>
   );
 }

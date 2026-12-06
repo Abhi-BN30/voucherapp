@@ -18,6 +18,8 @@ Run `scripts/phase-1-2.sql` in Neon after the existing schema. It is safe to run
 
 Run `scripts/voucher-bills.sql` before deploying the bill attachment feature. Bills are stored in Neon and are appended after each voucher in PDF previews and downloads. Each PDF, JPG, JPEG or PNG bill may be up to 10 MiB; the hosting environment must also allow the combined request and generated PDF sizes.
 
+Run `scripts/voucher-audit.sql` after `voucher-bills.sql` and before deploying voucher audit history. History covers changes made through this app after the feature is deployed; earlier edits and direct database changes are not reconstructed.
+
 ## Environment
 Copy `.env.example` to `.env.local` and set `DATABASE_URL` and `SESSION_SECRET`.
 

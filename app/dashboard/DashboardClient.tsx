@@ -26,7 +26,17 @@ type Stats = {
   types: any[];
   monthly: any[];
   recent: any[];
+  topPayees: { payee: string; count: number; amount: string }[];
+  comparison: {
+    current_start: string; current_end: string; previous_start: string; previous_end: string;
+    current_amount: string; previous_amount: string;
+    basis: "range" | "month";
+  } | null;
 };
+
+function currency(value: string | number) {
+  return `₹ ${Number(value).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
 
 export default function DashboardClient({
   user,
@@ -41,11 +51,15 @@ export default function DashboardClient({
 
   const [loading, setLoading] =
     useState(true);
+  const [error, setError] = useState("");
 
   async function load() {
     setLoading(true);
+    setError("");
 
     const p = new URLSearchParams();
+    const now = new Date();
+    p.set("today", `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`);
 
     if (from) {
       p.set("from", from);
@@ -55,15 +69,16 @@ export default function DashboardClient({
       p.set("to", to);
     }
 
-    const x = await fetch(
-      `/api/dashboard?${p}`
-    );
-
-    if (x.ok) {
-      setData(await x.json());
+    try {
+      const x = await fetch(`/api/dashboard?${p}`);
+      const result = await x.json();
+      if (x.ok) setData(result);
+      else setError(result.message || "Unable to load dashboard analytics.");
+    } catch {
+      setError("Unable to load dashboard analytics.");
+    } finally {
+      setLoading(false);
     }
-
-    setLoading(false);
   }
 
   useEffect(() => {
@@ -199,6 +214,7 @@ export default function DashboardClient({
             Apply Range
           </button>
         </div>
+        {error && <p className="mt-3 text-sm text-red-700" role="alert">{error}</p>}
 
         {/* =================================================
             SUMMARY CARDS
@@ -345,6 +361,54 @@ export default function DashboardClient({
         {/* =================================================
             ANALYTICS
             ================================================= */}
+
+        <div className="mt-7 grid gap-5 lg:grid-cols-2">
+          <section className="lux-card p-6">
+            <p className="text-[11px] uppercase tracking-[.28em] text-[#b8955a]">Payee analysis</p>
+            <h2 className="lux-serif mt-2 text-2xl">Top payees</h2>
+            <p className="mt-2 text-sm text-slate-500">Recorded voucher amounts for the selected date range.</p>
+            {loading ? <p className="mt-5 text-sm text-slate-500">Loading…</p> : !data?.topPayees.length ? (
+              <p className="mt-5 text-sm text-slate-500">No vouchers in this range.</p>
+            ) : (
+              <ol className="mt-5 divide-y divide-[#eee9df]">
+                {data.topPayees.map((payee) => (
+                  <li key={payee.payee} className="flex justify-between gap-4 py-3 text-sm">
+                    <span className="min-w-0 break-words font-semibold">{payee.payee}
+                      <span className="ml-2 whitespace-nowrap text-xs font-normal text-slate-500">({payee.count} vouchers)</span>
+                    </span>
+                    <span className="shrink-0">{currency(payee.amount)}</span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+          <section className="lux-card p-6">
+            <p className="text-[11px] uppercase tracking-[.28em] text-[#b8955a]">Spending comparison</p>
+            <h2 className="lux-serif mt-2 text-2xl">Previous period</h2>
+            {loading ? <p className="mt-5 text-sm text-slate-500">Loading…</p> : !data?.comparison ? (
+              <p className="mt-5 text-sm text-slate-500">Select both a start and end date to compare periods.</p>
+            ) : (() => {
+              const comparison = data.comparison;
+              const current = Number(comparison.current_amount);
+              const previous = Number(comparison.previous_amount);
+              const difference = current - previous;
+              return (
+                <div className="mt-5 space-y-4 text-sm">
+                  <p className="text-slate-500">
+                    {comparison.basis === "range" ? "Selected range compared with the immediately preceding equal-length period." : "This calendar month compared with last calendar month."}
+                  </p>
+                  <div className="flex justify-between gap-3"><span>Current: {comparison.current_start} to {comparison.current_end}</span><b>{currency(current)}</b></div>
+                  <div className="flex justify-between gap-3"><span>Previous: {comparison.previous_start} to {comparison.previous_end}</span><b>{currency(previous)}</b></div>
+                  <p className="border-t border-[#eee9df] pt-4 font-semibold">
+                    {difference === 0 ? "No change" : `${currency(Math.abs(difference))} ${difference > 0 ? "higher" : "lower"}`}
+                    {previous > 0 && difference !== 0 ? ` (${(Math.abs(difference) / previous * 100).toFixed(1)}%)` : ""}
+                    {previous === 0 && current > 0 ? " (no previous spending to calculate a percentage)" : ""}
+                  </p>
+                </div>
+              );
+            })()}
+          </section>
+        </div>
 
         <div className="mt-7 grid gap-5 lg:grid-cols-2">
           {/* Expense type */}

@@ -131,7 +131,7 @@ export default function VoucherForm({
   const [voucherDate, setVoucherDate] =
     useState(
       normalizeDate(
-        initial?.voucher_date || today()
+        editing ? initial?.voucher_date || today() : today()
       )
     );
 
@@ -791,6 +791,11 @@ export default function VoucherForm({
                 Required fields are marked with an
                 asterisk.
               </p>
+              {!editing && initial && (
+                <p className="mt-2 text-sm text-amber-800">
+                  Copying voucher details. The date is today; bills and payment proof are not copied.
+                </p>
+              )}
             </div>
 
             <div className="space-y-8 p-6 sm:p-8">

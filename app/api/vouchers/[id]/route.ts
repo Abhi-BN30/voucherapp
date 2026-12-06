@@ -477,7 +477,9 @@ export async function PUT(
 
     // The voucher and its bill changes commit together in a single SQL statement.
     const rows = await sql`
-      WITH saved_voucher AS (
+      WITH old_voucher AS (
+        SELECT * FROM vouchers WHERE voucher_id = ${id} AND created_by = ${session.userId} AND deleted_at IS NULL FOR UPDATE
+      ), saved_voucher AS (
         UPDATE vouchers SET
           payee = ${payee}, amount = ${amount}, amount_in_words = ${amountInWords},
           type_of_payee = ${typeOfPayee},
@@ -488,20 +490,29 @@ export async function PUT(
           attachment_mime_type = CASE WHEN ${attachmentData !== undefined} THEN ${attachmentMimeType ?? null}::text WHEN ${removeAttachment} THEN NULL ELSE attachment_mime_type END,
           attachment_file_name = CASE WHEN ${attachmentData !== undefined} THEN ${attachmentFileName ?? null}::text WHEN ${removeAttachment} THEN NULL ELSE attachment_file_name END,
           updated_at = NOW()
-        WHERE voucher_id = ${id} AND created_by = ${session.userId} AND deleted_at IS NULL
+        WHERE voucher_id IN (SELECT voucher_id FROM old_voucher)
         RETURNING *
       ), removed_bills AS (
         DELETE FROM voucher_bills
         WHERE voucher_id IN (SELECT voucher_id FROM saved_voucher)
           AND bill_id = ANY(${removeBillIds}::bigint[])
-        RETURNING bill_id
+        RETURNING bill_id, file_name
       ), saved_bills AS (
         INSERT INTO voucher_bills (voucher_id, file_name, mime_type, file_data)
         SELECT saved_voucher.voucher_id, bill.item->>'file_name', bill.item->>'mime_type', decode(bill.item->>'data', 'base64')
         FROM saved_voucher
         CROSS JOIN jsonb_array_elements(${bills}::jsonb) WITH ORDINALITY AS bill(item, position)
         ORDER BY bill.position
-        RETURNING bill_id
+        RETURNING bill_id, file_name
+      ), audit AS (
+        INSERT INTO voucher_audit (voucher_id, actor_id, action, before_data, after_data, details)
+        SELECT saved_voucher.voucher_id, ${session.userId}, 'updated', jsonb_build_object('payee', old_voucher.payee, 'amount', old_voucher.amount, 'amount_in_words', old_voucher.amount_in_words, 'type_of_payee', old_voucher.type_of_payee, 'custom_payee_type', old_voucher.custom_payee_type, 'mode_of_payment', old_voucher.mode_of_payment, 'towards', old_voucher.towards, 'payee_pan', old_voucher.payee_pan, 'tds', old_voucher.tds, 'voucher_date', old_voucher.voucher_date, 'attachment_file_name', old_voucher.attachment_file_name, 'attachment_mime_type', old_voucher.attachment_mime_type), jsonb_build_object('payee', saved_voucher.payee, 'amount', saved_voucher.amount, 'amount_in_words', saved_voucher.amount_in_words, 'type_of_payee', saved_voucher.type_of_payee, 'custom_payee_type', saved_voucher.custom_payee_type, 'mode_of_payment', saved_voucher.mode_of_payment, 'towards', saved_voucher.towards, 'payee_pan', saved_voucher.payee_pan, 'tds', saved_voucher.tds, 'voucher_date', saved_voucher.voucher_date, 'attachment_file_name', saved_voucher.attachment_file_name, 'attachment_mime_type', saved_voucher.attachment_mime_type),
+          jsonb_build_object(
+            'bills_added', COALESCE((SELECT jsonb_agg(file_name) FROM saved_bills), '[]'::jsonb),
+            'bills_removed', COALESCE((SELECT jsonb_agg(file_name) FROM removed_bills), '[]'::jsonb),
+            'proof_action', CASE WHEN ${attachmentData !== undefined} THEN CASE WHEN old_voucher.attachment_data IS NULL THEN 'added' ELSE 'replaced' END
+              WHEN ${removeAttachment} AND old_voucher.attachment_data IS NOT NULL THEN 'removed' ELSE NULL END)
+        FROM saved_voucher JOIN old_voucher USING (voucher_id) RETURNING audit_id
       )
       SELECT * FROM saved_voucher
     `;
@@ -577,6 +588,7 @@ export async function DELETE(
 
     const rows =
       await sql`
+        WITH changed AS (
         UPDATE vouchers
         SET
           deleted_at =
@@ -592,6 +604,11 @@ export async function DELETE(
             ${session.userId}
           AND deleted_at IS NULL
         RETURNING voucher_id
+        ), audit AS (
+          INSERT INTO voucher_audit (voucher_id, actor_id, action)
+          SELECT voucher_id, ${session.userId}, 'archived' FROM changed RETURNING audit_id
+        )
+        SELECT * FROM changed
       `;
 
     if (!rows.length) {
@@ -664,6 +681,7 @@ export async function PATCH(
 
     const rows =
       await sql`
+        WITH changed AS (
         UPDATE vouchers
         SET
           deleted_at =
@@ -679,6 +697,11 @@ export async function PATCH(
             ${session.userId}
           AND deleted_at IS NOT NULL
         RETURNING voucher_id
+        ), audit AS (
+          INSERT INTO voucher_audit (voucher_id, actor_id, action)
+          SELECT voucher_id, ${session.userId}, 'restored' FROM changed RETURNING audit_id
+        )
+        SELECT * FROM changed
       `;
 
     if (!rows.length) {
