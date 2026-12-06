@@ -2,13 +2,13 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import SearchableSelect from "@/components/SearchableSelect";
+import MultiSelect from "@/components/MultiSelect";
 import PdfPreviewModal from "@/components/PdfPreviewModal";
 import {
   PAYEE_TYPES,
   PAYMENT_MODES,
 } from "@/lib/voucher-options";
-import { formatVoucherNumber } from "@/lib/voucher-utils";
+import { compareVouchers, formatVoucherNumber, VoucherSortField } from "@/lib/voucher-utils";
 
 type User = {
   userId: number;
@@ -48,8 +48,8 @@ export default function VouchersPageClient({
   const [search, setSearch] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
-  const [type, setType] = useState("");
-  const [mode, setMode] = useState("");
+  const [type, setType] = useState<string[]>([]);
+  const [mode, setMode] = useState<string[]>([]);
   const [archived, setArchived] = useState(false);
   const [selected, setSelected] = useState<number[]>([]);
   const [loading, setLoading] = useState(true);
@@ -59,38 +59,35 @@ export default function VouchersPageClient({
   const [actionOpen, setActionOpen] = useState<number | null>(null);
 
   const [sort, setSort] = useState<{
-    k: keyof Voucher | "";
+    k: VoucherSortField;
     dir: 1 | -1;
   }>({
     k: "voucher_date",
     dir: -1,
   });
 
-  async function load() {
+  async function load(clearFilters = false) {
     setLoading(true);
     setError("");
     setActionOpen(null);
 
     const p = new URLSearchParams();
 
-    if (search.trim()) {
+    if (!clearFilters && search.trim()) {
       p.set("search", search.trim());
     }
 
-    if (from) {
+    if (!clearFilters && from) {
       p.set("from", from);
     }
 
-    if (to) {
+    if (!clearFilters && to) {
       p.set("to", to);
     }
 
-    if (type) {
-      p.set("type", type);
-    }
-
-    if (mode) {
-      p.set("mode", mode);
+    if (!clearFilters) {
+      type.forEach((value) => p.append("type", value));
+      mode.forEach((value) => p.append("mode", value));
     }
 
     if (archived) {
@@ -120,36 +117,11 @@ export default function VouchersPageClient({
 
   const sorted = useMemo(
     () =>
-      [...rows].sort((a: any, b: any) => {
-        const k = sort.k;
-
-        if (!k) {
-          return 0;
-        }
-
-        let av = a[k];
-        let bv = b[k];
-
-        if (k === "voucher_date") {
-          av = String(av).slice(0, 10);
-          bv = String(bv).slice(0, 10);
-        }
-
-        if (k === "amount") {
-          av = Number(av);
-          bv = Number(bv);
-        }
-
-        return av < bv
-          ? -1 * sort.dir
-          : av > bv
-          ? sort.dir
-          : 0;
-      }),
+      [...rows].sort((a, b) => compareVouchers(a, b, sort.k) * sort.dir),
     [rows, sort]
   );
 
-  function toggleSort(k: keyof Voucher) {
+  function toggleSort(k: VoucherSortField) {
     setActionOpen(null);
 
     setSort((s) =>
@@ -246,13 +218,8 @@ export default function VouchersPageClient({
       p.set("to", to);
     }
 
-    if (type) {
-      p.set("type", type);
-    }
-
-    if (mode) {
-      p.set("mode", mode);
-    }
+    type.forEach((value) => p.append("type", value));
+    mode.forEach((value) => p.append("mode", value));
 
     const x = await fetch(
       `/api/vouchers/export?${p}`
@@ -426,7 +393,7 @@ export default function VouchersPageClient({
                 Type
               </label>
 
-              <SearchableSelect
+              <MultiSelect
                 value={type}
                 options={[...PAYEE_TYPES]}
                 placeholder="All types"
@@ -437,7 +404,7 @@ export default function VouchersPageClient({
           </div>
 
           <div className="mt-4 flex flex-wrap gap-3">
-            <SearchableSelect
+            <MultiSelect
               className="w-full max-w-xs"
               value={mode}
               options={[...PAYMENT_MODES]}
@@ -448,7 +415,7 @@ export default function VouchersPageClient({
 
             <button
               className="lux-primary"
-              onClick={load}
+              onClick={() => load()}
             >
               Search
             </button>
@@ -459,10 +426,9 @@ export default function VouchersPageClient({
                 setSearch("");
                 setFrom("");
                 setTo("");
-                setType("");
-                setMode("");
-
-                setTimeout(load, 0);
+                setType([]);
+                setMode([]);
+                load(true);
               }}
             >
               Clear
@@ -554,7 +520,7 @@ export default function VouchersPageClient({
                       />
                     </th>
 
-                    {[
+                    {([
                       [
                         "voucher_id",
                         "Voucher",
@@ -577,24 +543,24 @@ export default function VouchersPageClient({
                         "mode_of_payment",
                         "Mode",
                       ],
-                    ].map(([k, h]) => (
+                    ] as [VoucherSortField, string][]).map(([k, h]) => (
                       <th
                         key={k}
-                        className="cursor-pointer px-4 py-4 text-xs uppercase tracking-wider text-slate-500"
-                        onClick={() =>
-                          toggleSort(
-                            k as keyof Voucher
-                          )
-                        }
+                        scope="col"
+                        aria-sort={sort.k === k ? (sort.dir === 1 ? "ascending" : "descending") : "none"}
+                        className="px-4 py-4 text-xs uppercase tracking-wider text-slate-500"
                       >
-                        {h}{" "}
-                        <span>
-                          {sort.k === k
-                            ? sort.dir === 1
-                              ? "↑"
-                              : "↓"
-                            : ""}
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => toggleSort(k)}
+                          aria-label={`Sort by ${h} ${sort.k === k && sort.dir === 1 ? "descending" : "ascending"}`}
+                          className="inline-flex items-center gap-1 whitespace-nowrap text-left hover:text-[#8b6b38] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b8955a]"
+                        >
+                          {h}
+                          <span aria-hidden="true" className={sort.k === k ? "text-[#8b6b38]" : "text-slate-400"}>
+                            {sort.k === k ? (sort.dir === 1 ? "↑" : "↓") : "↕"}
+                          </span>
+                        </button>
                       </th>
                     ))}
 

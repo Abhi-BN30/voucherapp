@@ -6,6 +6,7 @@ import {
 import { sql } from "@/lib/db";
 import { getSession } from "@/lib/session";
 import { readBills } from "@/lib/voucher-bills";
+import { getVoucherFilters } from "@/lib/voucher-filters";
 
 const MAX_ATTACHMENT_SIZE =
   3 * 1024 * 1024;
@@ -125,15 +126,7 @@ export async function GET(
         .get("to")
         ?.trim() || "";
 
-    const type =
-      searchParams
-        .get("type")
-        ?.trim() || "";
-
-    const mode =
-      searchParams
-        .get("mode")
-        ?.trim() || "";
+    const { types, modes } = getVoucherFilters(searchParams);
 
     const archived =
       searchParams.get(
@@ -149,12 +142,6 @@ export async function GET(
 
     const toDate =
       to || null;
-
-    const typeFilter =
-      type || null;
-
-    const modeFilter =
-      mode || null;
 
     const vouchers =
       await sql`
@@ -225,15 +212,13 @@ export async function GET(
           )
 
           AND (
-            ${typeFilter}::text IS NULL
-            OR v.type_of_payee::text =
-              ${typeFilter}
+            cardinality(${types}::text[]) = 0
+            OR v.type_of_payee::text = ANY(${types}::text[])
           )
 
           AND (
-            ${modeFilter}::text IS NULL
-            OR v.mode_of_payment::text =
-              ${modeFilter}
+            cardinality(${modes}::text[]) = 0
+            OR v.mode_of_payment::text = ANY(${modes}::text[])
           )
 
         ORDER BY

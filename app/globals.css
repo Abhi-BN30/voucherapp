@@ -70,7 +70,7 @@ button { cursor: pointer; }
   transition: 0.18s;
 
   position: relative;
-  z-index: 30;
+  z-index: 11;
 }
 
 .action-menu-trigger:hover,
@@ -85,7 +85,7 @@ button { cursor: pointer; }
   top: calc(100% + 8px);
   right: 0;
 
-  z-index: 40;
+  z-index: 12;
 
   width: 150px;
 
