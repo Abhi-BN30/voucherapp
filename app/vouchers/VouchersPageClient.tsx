@@ -78,6 +78,7 @@ export default function VouchersPageClient({
   const [bills, setBills] = useState("");
   const [proof, setProof] = useState("");
   const [applied, setApplied] = useState<RegisterFilters>(emptyFilters);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [archived, setArchived] = useState(false);
   const [selected, setSelected] = useState<number[]>([]);
   const [loading, setLoading] = useState(true);
@@ -149,6 +150,7 @@ export default function VouchersPageClient({
         setRows(d.vouchers || []);
         setApplied(filters);
         setSelected([]);
+        setFiltersOpen(false);
       }
     } catch {
       if (requestId === loadId.current) setError("Unable to load vouchers.");
@@ -176,6 +178,7 @@ export default function VouchersPageClient({
     ...(applied.bills ? [{ key: "bills" as const, label: `Bills: ${applied.bills === "present" ? "Attached" : "Missing"}` }] : []),
     ...(applied.proof ? [{ key: "proof" as const, label: `Payment proof: ${applied.proof === "present" ? "Attached" : "Missing"}` }] : []),
   ];
+  const advancedFilterCount = filterChips.filter((chip) => chip.key !== "search").length;
 
   useEffect(() => {
     load();
@@ -386,7 +389,7 @@ export default function VouchersPageClient({
         </div>
 
         {/* Filters */}
-        <div className="lux-card mt-7 p-5">
+        <div className="lux-card mt-7 p-4 md:p-5">
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
             <div className="lg:col-span-2">
               <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-500">
@@ -394,6 +397,7 @@ export default function VouchersPageClient({
               </label>
 
               <input
+                aria-label="Search vouchers"
                 className="lux-input"
                 value={search}
                 onChange={(e) =>
@@ -408,6 +412,34 @@ export default function VouchersPageClient({
               />
             </div>
 
+            <div className="flex gap-2 md:hidden">
+              <button type="button" className="lux-primary flex-1 !px-3" onClick={() => load()}>
+                Search
+              </button>
+              <button
+                type="button"
+                className="lux-secondary flex-1 !px-3"
+                aria-expanded={filtersOpen}
+                aria-controls="voucher-advanced-filters"
+                onClick={() => setFiltersOpen((open) => !open)}
+              >
+                {filtersOpen ? "Hide filters" : "Filters"}
+                {advancedFilterCount > 0 && (
+                  <span className="ml-1 rounded-full bg-[#f4ead7] px-1.5 py-0.5 text-xs">
+                    {advancedFilterCount}
+                  </span>
+                )}
+              </button>
+              <button type="button" className="lux-secondary !px-3" onClick={() => {
+                setFilterInputs(emptyFilters);
+                load(emptyFilters);
+              }}>
+                Clear
+              </button>
+            </div>
+
+            <div id="voucher-advanced-filters" className={filtersOpen ? "contents" : "hidden md:contents"}>
+            <div className="grid gap-4 md:contents">
             <div>
               <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-500">
                 From
@@ -453,7 +485,7 @@ export default function VouchersPageClient({
             </div>
           </div>
 
-          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="col-span-full grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
             <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500">
               Payee
               <input className="lux-input mt-2 normal-case tracking-normal" value={payee}
@@ -487,7 +519,7 @@ export default function VouchersPageClient({
             </label>
           </div>
 
-          <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
+          <div className="col-span-full flex flex-wrap items-center gap-2 text-sm">
             <span className="text-slate-500">Quick dates:</span>
             {([["thisMonth", "This month"], ["lastMonth", "Last month"], ["financialYear", "Financial year"]] as const).map(([preset, label]) => (
               <button key={preset} type="button" className="lux-secondary !px-3 !py-1.5"
@@ -499,7 +531,7 @@ export default function VouchersPageClient({
             ))}
           </div>
 
-          <div className="mt-4 flex flex-wrap gap-3">
+          <div className="col-span-full flex flex-wrap gap-3">
             <MultiSelect
               className="w-full max-w-xs"
               value={mode}
@@ -510,14 +542,14 @@ export default function VouchersPageClient({
             />
 
             <button
-              className="lux-primary"
+              className="lux-primary hidden md:block"
               onClick={() => load()}
             >
               Search
             </button>
 
             <button
-              className="lux-secondary"
+              className="lux-secondary hidden md:block"
               onClick={() => {
                 setFilterInputs(emptyFilters);
                 load(emptyFilters);
@@ -527,13 +559,18 @@ export default function VouchersPageClient({
             </button>
 
           </div>
+          <button type="button" className="lux-primary col-span-full md:hidden" onClick={() => load()}>
+            Apply filters
+          </button>
+          </div>
+          </div>
           {filterChips.length > 0 && (
-            <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
-              <span className="text-slate-500">Applied filters:</span>
+            <div className="mt-4 flex items-center gap-2 overflow-x-auto pb-1 text-sm md:flex-wrap md:overflow-visible md:pb-0">
+              <span className="hidden text-slate-500 md:inline">Applied filters:</span>
               {filterChips.map((chip) => (
                 <button key={`${chip.key}-${chip.value || ""}`} type="button"
                   aria-label={`Remove ${chip.label} filter`} onClick={() => removeFilter(chip.key, chip.value)}
-                  className="rounded-full bg-[#f4ead7] px-3 py-1 text-[#64502d] hover:bg-[#ead9ba]">
+                  className="shrink-0 whitespace-nowrap rounded-full bg-[#f4ead7] px-3 py-1 text-[#64502d] hover:bg-[#ead9ba]">
                   {chip.label} <span aria-hidden="true">×</span>
                 </button>
               ))}
