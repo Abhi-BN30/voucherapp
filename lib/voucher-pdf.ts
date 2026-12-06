@@ -25,6 +25,7 @@ export type VoucherPDFData = {
   attachment_data?: Uint8Array | null;
   attachment_mime_type?: string | null;
   attachment_file_name?: string | null;
+  bills?: { file_data: Uint8Array; mime_type: string }[];
 };
 
 const PAGE_WIDTH = 841.89;
@@ -801,13 +802,33 @@ export async function generateVoucherPDF(
       }
     }
 
-    /*
-     * =========================================================
-     * VOUCHER NUMBER FOOTER REMOVED
-     * =========================================================
-     *
-     * Voucher number is now at the top-right.
-     */
+    for (const bill of voucher.bills || []) {
+      if (bill.mime_type === "application/pdf") {
+        const source = await PDFDocument.load(bill.file_data);
+        const pages = await pdfDoc.copyPages(source, source.getPageIndices());
+        for (const billPage of pages) pdfDoc.addPage(billPage);
+      } else if (bill.mime_type === "image/jpeg" || bill.mime_type === "image/png") {
+        const image = bill.mime_type === "image/jpeg"
+          ? await pdfDoc.embedJpg(bill.file_data)
+          : await pdfDoc.embedPng(bill.file_data);
+        const billPage = pdfDoc.addPage([595.28, 841.89]);
+        const margin = 24;
+        const scale = Math.min(
+          (billPage.getWidth() - margin * 2) / image.width,
+          (billPage.getHeight() - margin * 2) / image.height
+        );
+        const width = image.width * scale;
+        const height = image.height * scale;
+        billPage.drawImage(image, {
+          x: (billPage.getWidth() - width) / 2,
+          y: (billPage.getHeight() - height) / 2,
+          width,
+          height,
+        });
+      } else {
+        throw new Error("Unsupported bill attachment type.");
+      }
+    }
   }
 
   return pdfDoc.save();

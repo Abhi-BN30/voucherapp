@@ -16,6 +16,8 @@ Next.js + Neon PostgreSQL payment voucher management app for personal/project us
 ## Database
 Run `scripts/phase-1-2.sql` in Neon after the existing schema. It is safe to run with `IF NOT EXISTS` guards.
 
+Run `scripts/voucher-bills.sql` before deploying the bill attachment feature. Bills are stored in Neon and are appended after each voucher in PDF previews and downloads. Each PDF, JPG, JPEG or PNG bill may be up to 10 MiB; the hosting environment must also allow the combined request and generated PDF sizes.
+
 ## Environment
 Copy `.env.example` to `.env.local` and set `DATABASE_URL` and `SESSION_SECRET`.
 

@@ -6,6 +6,7 @@ import {
 import { sql } from "@/lib/db";
 import { getSession } from "@/lib/session";
 import { generateVoucherPDF } from "@/lib/voucher-pdf";
+import { attachBillsToVouchers } from "@/lib/voucher-bills";
 
 export async function POST(
   request: NextRequest
@@ -102,7 +103,7 @@ export async function POST(
 
     const pdf =
       await generateVoucherPDF(
-        rows as any
+        await attachBillsToVouchers(rows, session.userId)
       );
 
     return new NextResponse(

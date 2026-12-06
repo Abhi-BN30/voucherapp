@@ -5,6 +5,7 @@ import {
 
 import { sql } from "@/lib/db";
 import { getSession } from "@/lib/session";
+import { readBills } from "@/lib/voucher-bills";
 
 const MAX_ATTACHMENT_SIZE =
   3 * 1024 * 1024;
@@ -490,6 +491,13 @@ export async function POST(
         formData
       );
 
+    let bills: string;
+    try {
+      bills = await readBills(formData);
+    } catch (error) {
+      return NextResponse.json({ message: (error as Error).message }, { status: 400 });
+    }
+
     await sql`
       INSERT INTO payees (
         payee_name
@@ -502,6 +510,7 @@ export async function POST(
 
     const rows =
       await sql`
+        WITH saved_voucher AS (
         INSERT INTO vouchers (
           created_by,
           payee,
@@ -540,6 +549,15 @@ export async function POST(
           ${attachment.fileName}
         )
         RETURNING *
+        ), saved_bills AS (
+          INSERT INTO voucher_bills (voucher_id, file_name, mime_type, file_data)
+          SELECT saved_voucher.voucher_id, bill.item->>'file_name', bill.item->>'mime_type', decode(bill.item->>'data', 'base64')
+          FROM saved_voucher
+          CROSS JOIN jsonb_array_elements(${bills}::jsonb) WITH ORDINALITY AS bill(item, position)
+          ORDER BY bill.position
+          RETURNING bill_id
+        )
+        SELECT * FROM saved_voucher
       `;
 
     return NextResponse.json(

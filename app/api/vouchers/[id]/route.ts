@@ -5,6 +5,7 @@ import {
 
 import { sql } from "@/lib/db";
 import { getSession } from "@/lib/session";
+import { readBills } from "@/lib/voucher-bills";
 
 const MAX_ATTACHMENT_SIZE =
   3 * 1024 * 1024;
@@ -459,156 +460,51 @@ export async function PUT(
         attachmentValue.name;
     }
 
+    let bills: string;
+    try {
+      bills = await readBills(formData);
+    } catch (error) {
+      return NextResponse.json({ message: (error as Error).message }, { status: 400 });
+    }
+    const removeBillIds = formData.getAll("removeBillIds").map(String);
+    if (removeBillIds.some((billId) => !/^[1-9]\d*$/.test(billId))) {
+      return NextResponse.json({ message: "Invalid bill ID." }, { status: 400 });
+    }
+
     await sql`
-      INSERT INTO payees (
-        payee_name
-      )
-      VALUES (
-        ${payee}
-      )
-      ON CONFLICT DO NOTHING
+      INSERT INTO payees (payee_name) VALUES (${payee}) ON CONFLICT DO NOTHING
     `;
 
-    let rows;
-
-    if (
-      attachmentData !==
-        undefined
-    ) {
-      rows =
-        await sql`
-          UPDATE vouchers
-          SET
-            payee =
-              ${payee},
-            amount =
-              ${amount},
-            amount_in_words =
-              ${amountInWords},
-            type_of_payee =
-              ${typeOfPayee},
-            custom_payee_type =
-              ${
-                typeOfPayee ===
-                "Custom"
-                  ? customPayeeType
-                  : null
-              },
-            mode_of_payment =
-              ${modeOfPayment},
-            towards =
-              ${towards},
-            payee_pan =
-              ${payeePan},
-            tds =
-              ${tds},
-            voucher_date =
-              ${voucherDate},
-            attachment_data =
-              ${attachmentData},
-            attachment_mime_type =
-              ${attachmentMimeType},
-            attachment_file_name =
-              ${attachmentFileName},
-            updated_at =
-              NOW()
-          WHERE
-            voucher_id =
-              ${id}
-            AND created_by =
-              ${session.userId}
-            AND deleted_at IS NULL
-          RETURNING *
-        `;
-    } else if (
-      removeAttachment
-    ) {
-      rows =
-        await sql`
-          UPDATE vouchers
-          SET
-            payee =
-              ${payee},
-            amount =
-              ${amount},
-            amount_in_words =
-              ${amountInWords},
-            type_of_payee =
-              ${typeOfPayee},
-            custom_payee_type =
-              ${
-                typeOfPayee ===
-                "Custom"
-                  ? customPayeeType
-                  : null
-              },
-            mode_of_payment =
-              ${modeOfPayment},
-            towards =
-              ${towards},
-            payee_pan =
-              ${payeePan},
-            tds =
-              ${tds},
-            voucher_date =
-              ${voucherDate},
-            attachment_data =
-              NULL,
-            attachment_mime_type =
-              NULL,
-            attachment_file_name =
-              NULL,
-            updated_at =
-              NOW()
-          WHERE
-            voucher_id =
-              ${id}
-            AND created_by =
-              ${session.userId}
-            AND deleted_at IS NULL
-          RETURNING *
-        `;
-    } else {
-      rows =
-        await sql`
-          UPDATE vouchers
-          SET
-            payee =
-              ${payee},
-            amount =
-              ${amount},
-            amount_in_words =
-              ${amountInWords},
-            type_of_payee =
-              ${typeOfPayee},
-            custom_payee_type =
-              ${
-                typeOfPayee ===
-                "Custom"
-                  ? customPayeeType
-                  : null
-              },
-            mode_of_payment =
-              ${modeOfPayment},
-            towards =
-              ${towards},
-            payee_pan =
-              ${payeePan},
-            tds =
-              ${tds},
-            voucher_date =
-              ${voucherDate},
-            updated_at =
-              NOW()
-          WHERE
-            voucher_id =
-              ${id}
-            AND created_by =
-              ${session.userId}
-            AND deleted_at IS NULL
-          RETURNING *
-        `;
-    }
+    // The voucher and its bill changes commit together in a single SQL statement.
+    const rows = await sql`
+      WITH saved_voucher AS (
+        UPDATE vouchers SET
+          payee = ${payee}, amount = ${amount}, amount_in_words = ${amountInWords},
+          type_of_payee = ${typeOfPayee},
+          custom_payee_type = ${typeOfPayee === "Custom" ? customPayeeType : null},
+          mode_of_payment = ${modeOfPayment}, towards = ${towards},
+          payee_pan = ${payeePan}, tds = ${tds}, voucher_date = ${voucherDate},
+          attachment_data = CASE WHEN ${attachmentData !== undefined} THEN ${attachmentData ?? null}::bytea WHEN ${removeAttachment} THEN NULL ELSE attachment_data END,
+          attachment_mime_type = CASE WHEN ${attachmentData !== undefined} THEN ${attachmentMimeType ?? null}::text WHEN ${removeAttachment} THEN NULL ELSE attachment_mime_type END,
+          attachment_file_name = CASE WHEN ${attachmentData !== undefined} THEN ${attachmentFileName ?? null}::text WHEN ${removeAttachment} THEN NULL ELSE attachment_file_name END,
+          updated_at = NOW()
+        WHERE voucher_id = ${id} AND created_by = ${session.userId} AND deleted_at IS NULL
+        RETURNING *
+      ), removed_bills AS (
+        DELETE FROM voucher_bills
+        WHERE voucher_id IN (SELECT voucher_id FROM saved_voucher)
+          AND bill_id = ANY(${removeBillIds}::bigint[])
+        RETURNING bill_id
+      ), saved_bills AS (
+        INSERT INTO voucher_bills (voucher_id, file_name, mime_type, file_data)
+        SELECT saved_voucher.voucher_id, bill.item->>'file_name', bill.item->>'mime_type', decode(bill.item->>'data', 'base64')
+        FROM saved_voucher
+        CROSS JOIN jsonb_array_elements(${bills}::jsonb) WITH ORDINALITY AS bill(item, position)
+        ORDER BY bill.position
+        RETURNING bill_id
+      )
+      SELECT * FROM saved_voucher
+    `;
 
     if (!rows.length) {
       return NextResponse.json(

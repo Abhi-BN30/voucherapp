@@ -34,6 +34,7 @@ type Props = {
   user: User;
   mode?: "create" | "edit";
   initialVoucher?: Voucher;
+  initialBills?: { bill_id: string | number; file_name: string; mime_type: string }[];
 };
 
 const MAX_ATTACHMENT_SIZE = 3 * 1024 * 1024;
@@ -117,6 +118,7 @@ export default function VoucherForm({
   user,
   mode = "create",
   initialVoucher,
+  initialBills = [],
 }: Props) {
   const router = useRouter();
 
@@ -190,6 +192,32 @@ export default function VoucherForm({
     removeExistingAttachment,
     setRemoveExistingAttachment,
   ] = useState(false);
+
+  const [bills, setBills] = useState<File[]>([]);
+  const [removedBillIds, setRemovedBillIds] = useState<string[]>([]);
+
+  function handleBillsChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files || []);
+    event.target.value = "";
+    for (const file of files) {
+      const extension = file.name.split(".").pop()?.toLowerCase();
+      const allowed =
+        (file.type === "application/pdf" && extension === "pdf") ||
+        (file.type === "image/jpeg" && (extension === "jpg" || extension === "jpeg")) ||
+        (file.type === "image/png" && extension === "png");
+      if (!allowed || !file.size || file.size > 10 * 1024 * 1024) {
+        setError(`${file.name}: choose a non-empty PDF, JPG, JPEG or PNG file of at most 10 MB.`);
+        return;
+      }
+    }
+    setError("");
+    setBills((current) => [...current, ...files]);
+  }
+
+  function appendBillChanges(data: FormData) {
+    bills.forEach((file) => data.append("bills", file));
+    removedBillIds.forEach((id) => data.append("removeBillIds", id));
+  }
 
   const [saving, setSaving] =
     useState(false);
@@ -445,6 +473,8 @@ export default function VoucherForm({
         );
       }
 
+      appendBillChanges(data);
+
       const response =
         await fetch(url, {
           method: editing
@@ -454,7 +484,11 @@ export default function VoucherForm({
         });
 
       const result =
-        await response.json();
+        await response.json().catch(() => ({
+          message: response.status === 413
+            ? "The selected files exceed the server's upload limit."
+            : "Unable to save voucher.",
+        }));
 
       if (
         response.status === 409 &&
@@ -515,6 +549,7 @@ export default function VoucherForm({
         setTds("");
 
         removeNewAttachment();
+        setBills([]);
 
         return;
       }
@@ -619,6 +654,8 @@ export default function VoucherForm({
         );
       }
 
+      appendBillChanges(data);
+
       const response =
         await fetch(
           editing
@@ -633,7 +670,11 @@ export default function VoucherForm({
         );
 
       const result =
-        await response.json();
+        await response.json().catch(() => ({
+          message: response.status === 413
+            ? "The selected files exceed the server's upload limit."
+            : "Unable to save voucher.",
+        }));
 
       if (!response.ok) {
         setError(
@@ -1202,6 +1243,46 @@ export default function VoucherForm({
                     />
                   </label>
                 )}
+              </section>
+
+              <section>
+                <div className="mb-5 flex items-center gap-3">
+                  <span className="text-xs font-bold text-[#b8955a]">04</span>
+                  <h2 className="lux-serif text-xl">Bill Attachments</h2>
+                  <div className="gold-line flex-1" />
+                </div>
+                <p className="mb-4 text-sm text-slate-500">
+                  Optional. Add PDF, JPG, JPEG or PNG bills, up to 10 MB per file.
+                  Bills appear after the voucher in the PDF in the order added.
+                </p>
+                <ul className="mb-4 space-y-2">
+                  {initialBills.filter((bill) => !removedBillIds.includes(String(bill.bill_id))).map((bill) => (
+                    <li key={String(bill.bill_id)} className="flex items-center justify-between gap-3 rounded-xl border border-[#e6e0d5] p-3 text-sm">
+                      <a className="break-all text-[#8b6b38] underline" target="_blank" rel="noopener noreferrer"
+                        href={`/api/vouchers/${initial?.voucher_id}/bills/${bill.bill_id}`}>{bill.file_name}</a>
+                      <button type="button" className="shrink-0 text-red-600"
+                        onClick={() => setRemovedBillIds((ids) => [...ids, String(bill.bill_id)])}>Remove</button>
+                    </li>
+                  ))}
+                  {bills.map((file, index) => (
+                    <li key={index} className="flex items-center justify-between gap-3 rounded-xl border border-[#e6e0d5] p-3 text-sm">
+                      <span className="break-all">{file.name} <span className="text-slate-400">(new)</span></span>
+                      <button type="button" className="shrink-0 text-red-600"
+                        onClick={() => setBills((current) => current.filter((_, i) => i !== index))}>Remove</button>
+                    </li>
+                  ))}
+                </ul>
+                {removedBillIds.length > 0 && (
+                  <p className="mb-3 text-sm text-amber-800">
+                    {removedBillIds.length} existing bill(s) will be removed when you save.{" "}
+                    <button type="button" className="font-semibold underline" onClick={() => setRemovedBillIds([])}>Undo removals</button>
+                  </p>
+                )}
+                <label className="block text-sm font-semibold text-slate-700">
+                  Choose bill files
+                  <input type="file" multiple accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                    onChange={handleBillsChange} className="mt-2 block w-full text-sm" />
+                </label>
               </section>
 
               {(error ||
