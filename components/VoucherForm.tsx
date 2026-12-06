@@ -1278,10 +1278,29 @@ export default function VoucherForm({
                     <button type="button" className="font-semibold underline" onClick={() => setRemovedBillIds([])}>Undo removals</button>
                   </p>
                 )}
-                <label className="block text-sm font-semibold text-slate-700">
-                  Choose bill files
-                  <input type="file" multiple accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
-                    onChange={handleBillsChange} className="mt-2 block w-full text-sm" />
+                <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-[#cfc5b5] bg-[#fbf8f1] px-6 py-8 text-center transition hover:border-[#b8955a] hover:bg-[#f8f3e9] focus-within:ring-2 focus-within:ring-[#b8955a]">
+                  <div className="grid h-12 w-12 place-items-center rounded-full bg-[#101827] text-[#d8c29a]">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none"
+                      stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
+                      aria-hidden="true">
+                      <path d="M12 16V4" />
+                      <path d="m7 9 5-5 5 5" />
+                      <path d="M5 20h14" />
+                    </svg>
+                  </div>
+                  <p className="mt-3 text-sm font-semibold text-slate-700">Upload bill attachments</p>
+                  <p className="mt-1 text-xs text-slate-400">PDF, JPG, JPEG or PNG · Maximum 10 MB per file</p>
+                  <span className="mt-4 rounded-lg bg-[#101827] px-4 py-2 text-xs font-semibold text-white">
+                    Choose Files
+                  </span>
+                  <input
+                    type="file"
+                    multiple
+                    accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                    aria-label="Choose bill files"
+                    onChange={handleBillsChange}
+                    className="sr-only"
+                  />
                 </label>
               </section>
 
